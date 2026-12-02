@@ -100,6 +100,7 @@
             <option value="age">Wait</option>
             <option value="multiple">Implied multiple</option>
             <option value="ev">Net expected value</option>
+            <option value="be">Break-even airdrop</option>
             <option value="capital">Capital needed</option>
             <option value="name">Name</option>
           </select>
@@ -111,7 +112,7 @@
     <div class="table-wrap">
       <table class="board" id="board">
         <caption class="sr-only">Pre-token protocols ranked by the model's implied value, with the plan to farm each one and its expected value.</caption>
-        <colgroup><col class="c-rank"><col class="c-name"><col class="c-value"><col class="c-tvl"><col class="c-growth"><col class="c-age"><col class="c-mult"><col class="c-ev"><col class="c-plan"></colgroup>
+        <colgroup><col class="c-rank"><col class="c-name"><col class="c-value"><col class="c-tvl"><col class="c-growth"><col class="c-age"><col class="c-mult"><col class="c-ev"><col class="c-be"><col class="c-plan"></colgroup>
         <thead id="board-head"></thead><tbody id="board-body"></tbody>
       </table>
     </div>
@@ -145,7 +146,7 @@
     </div>
     <div class="table-wrap table-tall">
       <table class="live-table">
-        <thead><tr><th scope="col" class="num">#</th><th scope="col">Protocol</th><th scope="col">Category</th><th scope="col" class="num">TVL</th><th scope="col" class="num">Market cap</th><th scope="col">What became of it</th></tr></thead>
+        <thead><tr><th scope="col" class="num">#</th><th scope="col">Protocol</th><th scope="col" class="num">TVL</th><th scope="col" class="num">Market cap</th><th scope="col">What became of it</th></tr></thead>
         <tbody id="ledger-body"></tbody>
       </table>
     </div>

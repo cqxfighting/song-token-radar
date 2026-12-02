@@ -200,7 +200,7 @@ export interface PlanTotals {
   pool_usd: number;
   /** The addresses the TVL implies at the assumed average position. */
   addresses: number;
-  /** The pool split across those addresses: the farmer's gross expectation. */
+  /** The pool split across those addresses: the farmer's gross expectation at the assumed share. */
   gross_usd: number;
   /** Gas plus the yield the locked capital forgoes. */
   cost_usd: number;
@@ -209,6 +209,13 @@ export interface PlanTotals {
   ratio: number;
   /** The implied value at which the plan breaks even, in dollars. */
   breakeven_implied_usd: number;
+  /**
+   * The airdrop pool, as a share of the implied value, at which the plan exactly pays for itself. This is
+   * the number that decides whether a plan is worth running: a protocol whose TVL is spread over a million
+   * addresses needs its airdrop to be most of its own token to pay a farmer back, and one with two thousand
+   * needs a fraction of a per cent.
+   */
+  breakeven_share: number;
 }
 
 /** Where a protocol sits in its own wait, from its age: a filter and a label, never part of the value. */
@@ -283,6 +290,7 @@ export interface RadarStats {
   chains: number;
   gas_budget_usd: number;
   ev_positive_rows: number;
+  cheap_breakeven_rows: number;
 }
 
 /** What the page needs in one object: the board, the trading set, the ledger, the fit and the model. */
@@ -592,7 +600,8 @@ export function planFor(p: SnapshotProtocol, age: number | null, implied: number
   const forgone = (capital * params.forgone_yield_rate * hold) / 365;
   const cost = gas + forgone;
   const net = gross - cost;
-  // The implied value at which the pool, split the same way, would exactly pay the plan's cost.
+  // The implied value at which the pool, split the same way, would exactly pay the plan's cost, and the
+  // same boundary expressed as the share of that value the airdrop would have to be.
   const breakeven = addresses * cost / params.airdrop_share;
   return {
     capital_usd: capital,
@@ -606,6 +615,7 @@ export function planFor(p: SnapshotProtocol, age: number | null, implied: number
     net_usd: round2(net),
     ratio: round4(net / capital),
     breakeven_implied_usd: Math.round(breakeven),
+    breakeven_share: round4((cost * addresses) / Math.max(implied, 1)),
   };
 }
 
@@ -643,12 +653,12 @@ export function planSteps(p: SnapshotProtocol, age: number | null, totals: PlanT
       time: '15 minutes',
     },
     {
-      text: `Read the expected value before you commit: ${money(totals.pool_usd)} is ${Math.round(params.airdrop_share * 100)}% of the implied ${money(implied)}, split across about ${totals.addresses.toLocaleString('en-US')} addresses at ${money(params.avg_position_usd)} each, so ${money(totals.gross_usd)} gross and ${money(totals.cost_usd)} of cost.`,
-      cost: `net ${money(totals.net_usd)}, which is ${totals.ratio.toFixed(2)} per dollar deployed; it breaks even at an implied ${money(totals.breakeven_implied_usd)}`,
+      text: `Read the expected value before you commit: the plan costs ${money(totals.cost_usd)} in gas and forgone yield, and ${money(totals.pool_usd)} is ${Math.round(params.airdrop_share * 100)}% of the implied ${money(implied)} split across about ${totals.addresses.toLocaleString('en-US')} addresses, or ${money(totals.gross_usd)} to one.`,
+      cost: `net ${money(totals.net_usd)}, ${totals.ratio.toFixed(2)} per dollar deployed; it pays for itself once the airdrop is ${(totals.breakeven_share * 100).toFixed(2)}% of the implied value`,
       time: '10 minutes',
     },
     {
-      text: `Stop if ${p.name} announces a token that already trades, if its TVL halves, or if the implied value falls under the break-even ${money(totals.breakeven_implied_usd)}; log every transaction so the exit is as measurable as the entry.`,
+      text: `Stop if ${p.name} announces a token that already trades, if its TVL halves, or if the airdrop looks smaller than ${(totals.breakeven_share * 100).toFixed(2)}% of the implied value; log every transaction so the exit is as measurable as the entry.`,
       cost: 'no cost, one page of notes and 5 minutes a week',
       time: '10 minutes, then 5 minutes a week',
     },
@@ -809,6 +819,8 @@ export function statsOf(snapshot: Snapshot, board: BoardRow[], live: LiveRow[], 
     chains: chains.size,
     gas_budget_usd: round2(board.reduce((n, r) => n + r.plan.gas_usd, 0)),
     ev_positive_rows: board.filter((r) => r.plan.net_usd > 0).length,
+    /** Rows whose plan pays for itself at an airdrop worth at most 1% of the implied value. */
+    cheap_breakeven_rows: board.filter((r) => r.plan.breakeven_share <= 0.01).length,
   };
 }
 

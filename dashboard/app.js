@@ -93,16 +93,16 @@
       ' protocols over $5M<br>' + s.covered_rows + ' of ' + s.protocols + ' accounted for';
     $('stamp-line').textContent = 'as of ' + D.as_of;
     $('stamp-note').textContent = 'fitted on ' + FIT.n + ' trading protocols, R\u00b2 ' + FIT.r2.toFixed(3);
-    $('lede').innerHTML = 'Every one of the snapshot\'s <b>' + s.protocols + '</b> protocols is accounted for. <b>' +
-      s.rows + '</b> record no token and are a launch of their own: each is ranked by the value a token would carry, ' +
-      'and each carries the plan to farm it with its cost and its expected value. The other ' + (s.protocols - s.rows) +
-      ' trade already, wrap something that trades, or carry a ticker without a market cap, and are listed rather than ranked.';
+    $('lede').innerHTML = 'All <b>' + s.protocols + '</b> protocols in the snapshot are accounted for. <b>' + s.rows +
+      '</b> record no token and are a launch of their own: each is ranked by the value a token would carry, and each carries the ' +
+      'plan to farm it, its cost and its expected value. The other ' + (s.protocols - s.rows) + ' trade already, wrap something ' +
+      'that trades, or carry a ticker without a cap, and are listed rather than ranked.';
 
     var cards = [
       ['Ranked', String(s.rows), s.ranked_watchlist + ' on the watchlist, ' + (s.rows - s.ranked_watchlist) + ' under the floor, none cut'],
       ['Implied value', money(s.total_implied_usd), 'over ' + money(s.total_tvl_usd) + ' of TVL in the board'],
       ['Fitted on', FIT.n + ' pairs', 'ln(mcap) = ' + FIT.intercept.toFixed(2) + ' + ' + FIT.slope.toFixed(2) + ' ln(tvl), R\u00b2 ' + FIT.r2.toFixed(3)],
-      ['Positive EV', String(s.ev_positive_rows), 'plans whose expected value beats gas and forgone yield'],
+      ['Cheap to farm', String(s.cheap_breakeven_rows), 'plans that repay at an airdrop of \u2264 1% of implied'],
       ['Median wait', s.median_age_days + ' days', s.overdue_rows + ' rows past 18 months with no token']
     ];
     $('stats').innerHTML = cards.map(function (c) {
@@ -337,7 +337,8 @@
 
   var SORTS = {
     rank: 'implied value', tvl: 'TVL', growth: 'seven-day move', age: 'time with no token',
-    multiple: 'implied multiple', ev: 'net expected value', capital: 'capital a plan needs', name: 'name'
+    multiple: 'implied multiple', ev: 'net expected value', be: 'break-even airdrop',
+    capital: 'capital a plan needs', name: 'name'
   };
 
   function visible() {
@@ -349,6 +350,7 @@
       age: function (r) { return -(r.age_days === null ? -1 : r.age_days); },
       multiple: function (r) { return -r.implied_multiple; },
       ev: function (r) { return -r.plan.net_usd; },
+      be: function (r) { return r.plan.breakeven_share; },
       capital: function (r) { return -(r.plan.gas_usd + r.plan.capital_usd); },
       name: function (r) { return r.name.toLowerCase(); }
     }[state.sort];
@@ -365,8 +367,8 @@
 
   var COLUMNS = [
     ['#', 'num', 'rank'], ['Protocol', '', 'name'], ['Implied value', 'num', 'rank'], ['TVL', 'num', 'tvl'],
-    ['7d', 'num', 'growth'], ['Wait', '', 'age'], ['M / TVL', 'num', 'multiple'], ['Net EV', 'num', 'ev'],
-    ['Plan', 'num', 'capital']
+    ['7d', 'num', 'growth'], ['Wait', '', 'age'], ['M / TVL', 'num', 'multiple'], ['EV', 'num', 'ev'],
+    ['Breakeven', 'num', 'be'], ['Plan', 'num', 'capital']
   ];
 
   function renderBoard() {
@@ -399,9 +401,12 @@
           r.launch_window + '"><i style="width:' + ageW.toFixed(1) + '%"></i></span></div></td>' +
         '<td class="num">' + mult(r.implied_multiple) + '</td>' +
         '<td class="num"><div class="ev"><span class="ev-n ' + (evPos ? 'pos' : 'neg') + '">' + money(r.plan.net_usd) +
-          '</span><span class="ev-s">' + r.plan.ratio.toFixed(2) + '/$ ' + money(r.plan.cost_usd) + '</span></div></td>' +
+          '</span><span class="ev-s">' + r.plan.ratio.toFixed(2) + '/$</span></div></td>' +
+        '<td class="num"><span class="be ' + (r.plan.breakeven_share <= 0.05 ? 'pos' : 'neg') + '">' +
+          (r.plan.breakeven_share * 100 < 0.1 ? (r.plan.breakeven_share * 100).toFixed(2) : (r.plan.breakeven_share * 100).toFixed(1)) +
+          '%</span></td>' +
         '<td class="num"><span class="plan">' + money(r.plan.capital_usd) + ' \u00b7 ' + r.plan.effort_hours.toFixed(1) +
-          'h<small>' + r.plan.hold_days + 'd \u00b7 ' + r.steps.length + ' steps</small></span></td></tr>';
+          'h<small>' + r.plan.hold_days + 'd</small></span></td></tr>';
     }).join('');
 
     $('board-empty').hidden = rows.length > 0;
@@ -420,8 +425,8 @@
         '</td><td class="num mono">' + money(predicted) + ' <span class="who-meta">' +
         (gap >= 1 ? '\u2191 ' + mult(gap) : '\u2193 ' + mult(1 / gap)) + '</span></td></tr>';
     }).join('');
-    $('live-sub').innerHTML = 'The ' + LIVE.length + ' protocols whose token already trades, by market cap. The last column is ' +
-      'what the fitted law predicts for the same TVL, and how far the market ran from it. The fit was measured on these rows.';
+    $('live-sub').innerHTML = 'The ' + LIVE.length + ' protocols whose token already trades, by market cap. Last column: what the ' +
+      'fit predicts for the same TVL, and how far the market ran from it. The fit was measured on these rows.';
   }
 
   var LEDGER_LABEL = {
@@ -436,9 +441,9 @@
     });
     $('ledger-body').innerHTML = rows.map(function (l) {
       return '<tr><td class="num mono">' + (l.rank === null ? '' : l.rank) + '</td><td class="name">' + esc(l.name) +
-        '</td><td>' + esc(l.category || '\u2014') + '</td><td class="num">' + money(l.tvl_usd) +
-        '</td><td class="num mono">' + (l.mcap_usd === null || l.mcap_usd <= 0 ? '\u2014' : money(l.mcap_usd)) +
-        '</td><td><span class="st st-' + l.status + '">' + esc(LEDGER_LABEL[l.status]) + '</span></td></tr>';
+        '</td><td class="num">' + money(l.tvl_usd) + '</td><td class="num mono">' +
+        (l.mcap_usd === null || l.mcap_usd <= 0 ? '\u2014' : money(l.mcap_usd)) + '</td><td><span class="st st-' +
+        l.status + '">' + esc(LEDGER_LABEL[l.status]) + '</span></td></tr>';
     }).join('');
     var s = D.stats;
     $('ledger-sub').innerHTML = 'All <b>' + s.protocols + '</b> protocols, once. <b>' + s.rows + '</b> ranked, <b>' +
@@ -449,12 +454,11 @@
   // ------------------------------------------------------------------ the model panel
 
   function renderModel() {
-    $('cal-note').innerHTML = 'Ordinary least squares on the trading protocols in this same file. A wrapper, a bridge or an ' +
-      'exchange line is left out, because its TVL is somebody else\'s supply; a pair past ' + MODEL.fit_multiple_cap +
-      'x is dropped as dust TVL. That leaves <b>' + FIT.n + '</b> pairs over TVL from ' + money(FIT.min_tvl_usd) + ' to ' +
-      money(FIT.max_tvl_usd) + '. A residual sd of ' + FIT.residual_sd.toFixed(3) + ' in log space means the market lands ' +
-      'within ' + mult(Math.exp(FIT.residual_sd)) + ' or ' + mult(Math.exp(-FIT.residual_sd)) + ' of the line, which is the ' +
-      'band the scatter draws.';
+    $('cal-note').innerHTML = 'Ordinary least squares on the trading protocols in this same file. A wrapper, a bridge or an exchange ' +
+      'line is left out, because its TVL is somebody else\'s supply; a pair past ' + MODEL.fit_multiple_cap + 'x is dropped as dust ' +
+      'TVL. That leaves <b>' + FIT.n + '</b> pairs over TVL from ' + money(FIT.min_tvl_usd) + ' to ' + money(FIT.max_tvl_usd) +
+      '. A residual sd of ' + FIT.residual_sd.toFixed(3) + ' in log space means the market lands within ' + mult(Math.exp(FIT.residual_sd)) +
+      ' or ' + mult(Math.exp(-FIT.residual_sd)) + ' of the line: the band the scatter draws.';
 
     var pts = [
       ['slope', FIT.slope.toFixed(4)], ['intercept', FIT.intercept.toFixed(4)],
@@ -527,7 +531,7 @@
         metric('Implied value', money(r.implied_value_usd), 'the fit pays ' + mult(r.fit_multiple) + ' per $1 of TVL at this size') +
         metric('Net EV', money(r.plan.net_usd), r.plan.ratio.toFixed(2) + ' per $1 deployed, after ' + money(r.plan.cost_usd) + ' of cost') +
         metric('7-day move', pct(r.change_7d, 2), 'as the model read it: ' + r.growth_pct.toFixed(1) + '%') +
-        metric('Wait so far', days(r.age_days), r.age_days === null ? 'no date in the record' : 'with no token issued') +
+        metric('Break-even airdrop', (r.plan.breakeven_share * 100).toFixed(2) + '%', 'of the implied value, to repay ' + money(r.plan.cost_usd) + ' of cost') +
       '</div>' +
       '<h3 class="d-h3">Where the value comes from</h3><div class="d-formula">' +
         line('TVL', money(r.tvl_usd)) +
@@ -548,8 +552,9 @@
         line('gas', '\u2212' + money(r.plan.gas_usd)) +
         line(Math.round(MODEL.forgone_yield_rate * 100) + '% forgone on ' + money(r.plan.capital_usd) + ' for ' + r.plan.hold_days + 'd',
           '\u2212' + money(r.plan.cost_usd - r.plan.gas_usd)) +
-        '<div class="total"><span class="k">net expected value</span><b>' + money(r.plan.net_usd) + '</b></div>' +
-        '<div><span class="k">breaks even at an implied</span><b>' + money(r.plan.breakeven_implied_usd) + '</b></div>' +
+        '<div class="total"><span class="k">net at ' + Math.round(MODEL.airdrop_share * 100) + '% airdrop</span><b>' + money(r.plan.net_usd) + '</b></div>' +
+        '<div class="total"><span class="k">break-even airdrop share</span><b>' + (r.plan.breakeven_share * 100).toFixed(2) + '%</b></div>' +
+        '<div><span class="k">also stated as an implied value of</span><b>' + money(r.plan.breakeven_implied_usd) + '</b></div>' +
       '</div>' +
       '<h3 class="d-h3">How to farm it</h3><div class="d-plan">' + steps + '</div>' +
       '<div class="d-totals"><span class="d-total">capital <b>' + money(r.plan.capital_usd) + '</b></span>' +
