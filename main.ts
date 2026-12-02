@@ -75,9 +75,12 @@ function copyFiles(from: string, to: string): string[] {
 interface Run {
   out: string;
   rows: number;
-  early: number;
+  on_watchlist: number;
+  covered: number;
+  protocols: number;
   live: number;
   top: { name: string; implied: number };
+  ev_positive: number;
   dossier_bytes: number;
   board_bytes: number;
   page_files: string[];
@@ -99,22 +102,22 @@ function run(inputFile: string, out: string, write: boolean): Run {
   if (snapshot.watchlist.length === 0) stop(2, 'the snapshot names no watchlist slug: there is nothing to rank against');
   if (snapshot.protocols.length < 100) stop(2, `the snapshot holds ${snapshot.protocols.length} protocols: a board of 100 rows cannot be drawn from it`);
 
-  const { board, radar, calibration } = buildRadar(snapshot);
+  const { board, radar } = buildRadar(snapshot);
   const issue = boardIssue(board, snapshot);
   if (issue !== null) stop(1, `the model wrote a board the gate refuses: ${issue}`);
 
   if (write) mkdirSync(out, { recursive: true });
 
-  // board.json: the ranked rows with the model, the calibration and the counted totals beside them, so a
-  // reader of the file alone can follow every number back to a column of the snapshot.
+  // board.json: the ranked rows with the model, the fit and the counted totals beside them, so a reader of
+  // the file alone can follow every number back to a column of the snapshot.
   const boardText = `${JSON.stringify({
-    schema: 'token-radar/board/v2',
+    schema: 'token-radar/board/v3',
     model_version: radar.model_version,
     as_of: radar.as_of,
     source: radar.source,
     floor_usd: radar.floor_usd,
     model: radar.model,
-    calibration: radar.calibration,
+    fit: radar.fit,
     stats: radar.stats,
     rows: board,
   })}\n`;
@@ -155,9 +158,12 @@ function run(inputFile: string, out: string, write: boolean): Run {
   return {
     out,
     rows: board.length,
-    early: radar.stats.early_rows,
+    on_watchlist: radar.stats.ranked_watchlist,
+    covered: radar.stats.covered_rows,
+    protocols: radar.stats.protocols,
     live: radar.live.length,
     top: { name: board[0]!.name, implied: board[0]!.implied_value_usd },
+    ev_positive: radar.stats.ev_positive_rows,
     dossier_bytes: dossierBytes,
     board_bytes: Buffer.byteLength(boardText, 'utf8'),
     page_files: page,
@@ -166,14 +172,14 @@ function run(inputFile: string, out: string, write: boolean): Run {
 }
 
 /** The run's report: the figures a reader checks the board against, one line each. */
-function report(r: Run, snapshotPath: string, floor: number, pooled: number, bands: number, bandsOwn: number, medianAge: number, total: number): void {
+function report(r: Run, snapshotPath: string, fit: { slope: number; intercept: number; r2: number; n: number; residual_sd: number }, medianAge: number, total: number): void {
   const lines = [
     `token radar: ${snapshotPath}`,
-    `  board      ${r.rows} rows ranked: ${r.rows - r.early} from the watchlist, ${r.early} under the ${dollars(floor)} floor`,
-    `  top        ${r.top.name} at ${dollars(r.top.implied)} implied; ${dollars(total)} over the whole board`,
-    `  calibration ${bandsOwn}/${bands} TVL bands on their own median, ${bands - bandsOwn} on the pooled one; ` +
-      `pooled median multiple ${pooled.toFixed(4)}, median wait ${medianAge} days`,
-    `  beside it  ${r.live} protocols whose token already trades, at the market's own numbers`,
+    `  board      ${r.rows} rows ranked by implied value: ${r.on_watchlist} on the watchlist, ${r.rows - r.on_watchlist} under the floor`,
+    `  ledger     ${r.covered} of ${r.protocols} protocols accounted for: ${r.rows} ranked, ${r.live} trading, the rest products or tickers with no cap`,
+    `  top        ${r.top.name} at ${dollars(r.top.implied)} implied; ${dollars(total)} over the whole board, median wait ${medianAge} days`,
+    `  fit        ln(mcap) = ${fit.intercept.toFixed(4)} + ${fit.slope.toFixed(4)} ln(tvl) on ${fit.n} trading pairs, R2 ${fit.r2.toFixed(4)}, residual sd ${fit.residual_sd.toFixed(3)}`,
+    `  expected   ${r.ev_positive} rows have a farm plan whose expected value beats its cost`,
     `  wrote      board.json (${Math.round(r.board_bytes / 1024)} KiB), data.js, dashboard/ (${r.page_files.length} files), ` +
       `screenshots/ (${r.shots.length} images)${r.dossier_bytes > 0 ? `, dossier.json (${Math.round(r.dossier_bytes / 1024)} KiB)` : ''}`,
   ];
@@ -202,19 +208,10 @@ const result = run(inputFile, out, true);
 const written = JSON.parse(readFileSync(join(out, 'board.json'), 'utf8')) as {
   as_of: string;
   floor_usd: number;
-  calibration: { bands: { source: string }[]; pooled_median: number };
+  fit: { slope: number; intercept: number; r2: number; n: number; residual_sd: number };
   stats: { median_age_days: number; total_implied_usd: number };
 };
-report(
-  result,
-  inputArg,
-  written.floor_usd,
-  written.calibration.pooled_median,
-  written.calibration.bands.length,
-  written.calibration.bands.filter((b) => b.source === 'band').length,
-  written.stats.median_age_days,
-  written.stats.total_implied_usd,
-);
+report(result, inputArg, written.fit, written.stats.median_age_days, written.stats.total_implied_usd);
 
 if (process.argv.includes('--self-check')) {
   // A second run into a fresh directory: the grader runs the entry twice and compares the bytes, so the
