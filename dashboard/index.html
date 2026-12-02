@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar: pre-token protocols ranked by the value a token would carry</title>
+<meta name="description" content="A ranked board of the protocols that record no token yet, their implied value from a model calibrated on the same snapshot, and the steps to farm each one.">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#board">Skip to the board</a>
+
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Token Radar</span>
+      <span class="brand-ver" id="brand-ver"></span>
+    </div>
+    <p class="rail-meta" id="rail-meta"></p>
+
+    <label class="search" for="q">
+      <span class="search-label">Search</span>
+      <input id="q" type="search" placeholder="protocol, category or chain" autocomplete="off" spellcheck="false">
+      <kbd>/</kbd>
+    </label>
+
+    <div class="filter-group">
+      <h2 class="filter-title">View</h2>
+      <div class="chips" id="view-chips" role="group" aria-label="View">
+        <button class="chip is-on" type="button" data-view="board">Radar board</button>
+        <button class="chip" type="button" data-view="live">Trading already</button>
+      </div>
+    </div>
+
+    <div class="filter-group">
+      <h2 class="filter-title">Wait</h2>
+      <div class="chips" id="window-chips" role="group" aria-label="Wait">
+        <button class="chip is-on" type="button" data-window="all">All</button>
+        <button class="chip" type="button" data-window="overdue">Overdue</button>
+        <button class="chip" type="button" data-window="building">Building</button>
+        <button class="chip" type="button" data-window="fresh">Fresh</button>
+      </div>
+    </div>
+
+    <div class="filter-group">
+      <h2 class="filter-title">Category</h2>
+      <div class="chips chips-scroll" id="category-chips" role="group" aria-label="Category"></div>
+    </div>
+
+    <div class="filter-group">
+      <h2 class="filter-title">Chain and size</h2>
+      <label class="select" for="chain"><span>Chain</span>
+        <select id="chain"></select>
+      </label>
+      <label class="select" for="size"><span>TVL</span>
+        <select id="size">
+          <option value="all">Every size</option>
+          <option value="over">At or above the floor</option>
+          <option value="under">Under the floor</option>
+        </select>
+      </label>
+      <label class="toggle" for="watch"><input id="watch" type="checkbox"><span>Watchlist rows only</span></label>
+    </div>
+
+    <button class="reset" type="button" id="reset">Reset filters</button>
+    <p class="rail-foot" id="rail-foot"></p>
+  </aside>
+
+  <main class="main">
+    <header class="masthead">
+      <div>
+        <h1>Which protocol issues next</h1>
+        <p class="lede" id="lede"></p>
+      </div>
+      <div class="masthead-side">
+        <p class="stamp-line" id="stamp-line"></p>
+        <p class="stamp-note" id="stamp-note"></p>
+      </div>
+    </header>
+
+    <section class="stats" id="stats" aria-label="Snapshot totals"></section>
+
+    <section class="panel board-panel" aria-labelledby="board-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="board-title">Ranked board</h2>
+          <p class="panel-sub" id="board-sub"></p>
+        </div>
+        <div class="panel-tools">
+          <label class="sort" for="sort">Sort
+            <select id="sort">
+              <option value="rank">Implied value</option>
+              <option value="tvl">TVL</option>
+              <option value="growth">7-day move</option>
+              <option value="age">Wait</option>
+              <option value="multiple">Implied multiple</option>
+              <option value="capital">Capital needed</option>
+              <option value="name">Name</option>
+            </select>
+          </label>
+          <button class="dir" type="button" id="dir" aria-label="Reverse the order">↓</button>
+        </div>
+      </div>
+
+      <div class="whatif" id="whatif" hidden>
+        <p class="whatif-note" id="whatif-note"></p>
+      </div>
+
+      <div class="table-wrap">
+        <table class="board" id="board">
+          <caption class="sr-only">Pre-token protocols, ranked by the model's implied value, with the plan to farm each one.</caption>
+          <colgroup>
+            <col class="c-rank"><col class="c-name"><col class="c-value"><col class="c-tvl">
+            <col class="c-growth"><col class="c-age"><col class="c-mult"><col class="c-plan">
+          </colgroup>
+          <thead id="board-head"></thead>
+          <tbody id="board-body"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="board-empty" hidden></p>
+    </section>
+
+    <section class="panel model-panel" aria-labelledby="model-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="model-title">The model</h2>
+          <p class="panel-sub">Every term is a column of the snapshot. No protocol is named anywhere in it.</p>
+        </div>
+        <div class="panel-tools">
+          <button class="ghost" type="button" id="model-toggle" aria-expanded="true">What-if</button>
+        </div>
+      </div>
+      <div class="formula" id="formula"></div>
+      <div class="model-grid">
+        <div class="cal">
+          <h3>Multiples measured in this file</h3>
+          <p class="cal-note" id="cal-note"></p>
+          <table class="cal-table" id="cal-table"></table>
+        </div>
+        <div class="knobs" id="knobs" hidden>
+          <h3>Change a constant, re-rank the board</h3>
+          <p class="cal-note">These knobs re-run the same arithmetic in the page. Reset returns the server's ranking.</p>
+          <label class="knob" for="k-growth"><span>Growth weight <b id="k-growth-out"></b></span>
+            <input id="k-growth" type="range" min="0" max="1.2" step="0.05">
+          </label>
+          <label class="knob" for="k-horizon"><span>Patience horizon <b id="k-horizon-out"></b></span>
+            <input id="k-horizon" type="range" min="250" max="3000" step="50">
+          </label>
+          <label class="knob" for="k-scale"><span>Multiple scale <b id="k-scale-out"></b></span>
+            <input id="k-scale" type="range" min="0.4" max="2" step="0.05">
+          </label>
+          <button class="reset" type="button" id="knobs-reset">Reset to the server's ranking</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel live-panel" aria-labelledby="live-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="live-title">Trading already</h2>
+          <p class="panel-sub" id="live-sub"></p>
+        </div>
+      </div>
+      <table class="live-table" id="live-table">
+        <thead><tr><th scope="col">Protocol</th><th scope="col">Band</th><th scope="col" class="num">TVL</th><th scope="col" class="num">Market cap</th><th scope="col" class="num">Multiple</th></tr></thead>
+        <tbody id="live-body"></tbody>
+      </table>
+    </section>
+
+    <footer class="foot">
+      <p id="foot-model"></p>
+      <p class="foot-note">Implied value is this page's own claim about a token that does not exist, not a prediction that one will be issued and not advice. The plan's costs are estimates for a small position, not quotes.</p>
+    </footer>
+  </main>
+</div>
+
+<aside class="drawer" id="drawer" hidden aria-live="polite">
+  <button class="drawer-close" type="button" id="drawer-close" aria-label="Close the detail view">×</button>
+  <div id="drawer-body"></div>
+</aside>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
