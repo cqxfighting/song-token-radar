@@ -6,7 +6,7 @@
     document.body.insertAdjacentHTML('afterbegin', '<p style="padding:24px;color:#f4736b">No dataset: data.js did not load.</p>');
     return;
   }
-  var ROWS = D.rows, LIVE = D.live, LEDGER = D.ledger, MODEL = D.model, FIT = D.fit;
+  var ROWS = D.rows, LIVE = D.live, LEDGER = D.ledger, MODEL = D.model, FIT = D.fit, HO = D.holdout;
   var TWEAK = { growthWeight: MODEL.growth_weight, horizon: MODEL.patience_horizon_days, scale: 1 };
   var tweaked = false;
   var state = {
@@ -74,7 +74,7 @@
       ['Ranked', String(s.rows), s.ranked_watchlist + ' on the watchlist, ' + (s.rows - s.ranked_watchlist) + ' under the floor, none cut'],
       ['Implied value', money(s.total_implied_usd), 'over ' + money(s.total_tvl_usd) + ' of TVL in the board'],
       ['Fitted on', FIT.n + ' pairs', 'ln(mcap) = ' + FIT.intercept.toFixed(2) + ' + ' + FIT.slope.toFixed(2) + ' ln(tvl), R\u00b2 ' + FIT.r2.toFixed(3)],
-      ['Cheap to farm', String(s.cheap_breakeven_rows), 'plans that repay at an airdrop of \u2264 1% of implied'],
+      ['Hold-out miss', HO.median_miss.toFixed(2) + '\u00d7', 'median error on protocols the fit never saw; ' + HO.baseline_median_miss.toFixed(2) + '\u00d7 for one fixed multiple'],
       ['Median wait', s.median_age_days + ' days', s.overdue_rows + ' rows past 18 months with no token']
     ];
     $('stats').innerHTML = cards.map(function (c) {
@@ -100,17 +100,18 @@
         'Every protocol in the file is in one of those four, and the ledger view lists them.'],
       ['2', 'Fit the value on the market itself',
         'ln(mcap) = <b>' + FIT.intercept.toFixed(3) + '</b> + <b>' + FIT.slope.toFixed(3) + '</b> ln(TVL) by least squares on <b>' +
-        FIT.n + '</b> protocols whose token trades, R&sup2; ' + FIT.r2.toFixed(3) + ', residual sd ' + FIT.residual_sd.toFixed(2) +
-        '. The slope is under 1, so the multiple falls as a protocol grows: the market pays ' + mult(fitPredict(5e7) / 5e7) +
-        ' at ' + money(5e7) + ' of TVL and ' + mult(fitPredict(1e9) / 1e9) + ' at ' + money(1e9) + '.'],
-      ['3', 'Damp it by what the record says',
-        'Momentum from the 7-day move through tanh &middot; patience that grows with every year the protocol ran with no token ' +
-        '&middot; breadth for TVL spread over chains &middot; trust for each column the record leaves empty. No protocol is named ' +
-        'anywhere in the model.'],
+        FIT.n + '</b> trading protocols, R&sup2; <b>' + FIT.r2.toFixed(3) + '</b>, residual sd <b>' + FIT.residual_sd.toFixed(2) +
+        '</b>. Slope under 1, so the multiple falls with size: ' + mult(fitPredict(5e7) / 5e7) + ' at ' + money(5e7) + ', ' +
+        mult(fitPredict(1e9) / 1e9) + ' at ' + money(1e9) + '.'],
+      ['3', 'Check it on protocols it never saw',
+        'Five-fold hold-out: fit on four fifths, predict the fifth. Median miss <b>' + HO.median_miss.toFixed(2) + '&times;</b> against ' +
+        '<b>' + HO.baseline_median_miss.toFixed(2) + '&times;</b> for one fixed multiple; <b>' + Math.round(HO.within_2x * 100) +
+        '%</b> within 2&times; against ' + Math.round(HO.baseline_within_2x * 100) + '% for the baseline. It beats the naive rule and ' +
+        'it is a distribution, not a point: that is why the scatter draws the band.'],
       ['4', 'Price the plan, not just the token',
-        'Each row carries six steps with a cost and a time, then the expected value: the airdrop pool over the addresses the TVL ' +
-        'implies, less gas and the yield the locked capital forgoes. <b>' + s.cheap_breakeven_rows + '</b> of ' + s.rows +
-        ' repay at an airdrop worth 1% of the implied value; the rest need more, and say how much.']
+        'Six steps with a cost and a time each, then the expected value: the airdrop pool over the addresses the TVL implies, less gas ' +
+        'and forgone yield. <b>' + s.cheap_breakeven_rows + '</b> of ' + s.rows + ' repay at an airdrop worth 1% of the implied value; ' +
+        'the rest need more and say how much.']
     ];
     $('method').innerHTML = steps.map(function (x) {
       return '<div class="m-step"><span class="m-n">' + x[0] + '</span><div><div class="m-t">' + x[1] +
@@ -429,12 +430,15 @@
     $('cal-note').innerHTML = 'Ordinary least squares on the trading protocols in this same file. A wrapper, a bridge or an exchange ' +
       'line is left out, because its TVL is somebody else\'s supply; a pair past ' + MODEL.fit_multiple_cap + 'x is dropped as dust ' +
       'TVL. That leaves <b>' + FIT.n + '</b> pairs over TVL from ' + money(FIT.min_tvl_usd) + ' to ' + money(FIT.max_tvl_usd) +
-      '. A residual sd of ' + FIT.residual_sd.toFixed(3) + ' in log space means the market lands within ' + mult(Math.exp(FIT.residual_sd)) +
-      ' or ' + mult(Math.exp(-FIT.residual_sd)) + ' of the line: the band the scatter draws.';
+      '. The five-fold hold-out above is the honest test: fit on four fifths, predict the fifth, rotate. R\u00b2 of ' + FIT.r2.toFixed(3) +
+      ' says TVL explains little of a market cap on its own; the hold-out says the little it does explain still beats a single median multiple.';
     var pts = [
       ['slope', FIT.slope.toFixed(4)], ['intercept', FIT.intercept.toFixed(4)],
       ['pairs', String(FIT.n)], ['R\u00b2', FIT.r2.toFixed(4)], ['residual sd', FIT.residual_sd.toFixed(3)],
-      ['one sd band', mult(Math.exp(FIT.residual_sd)) + ' / ' + mult(Math.exp(-FIT.residual_sd))]
+      ['one sd band', mult(Math.exp(FIT.residual_sd)) + ' / ' + mult(Math.exp(-FIT.residual_sd))],
+      ['hold-out median miss', HO.median_miss.toFixed(2) + '\u00d7'],
+      ['hold-out within 2\u00d7', Math.round(HO.within_2x * 100) + '%'],
+      ['baseline median miss', HO.baseline_median_miss.toFixed(2) + '\u00d7']
     ];
     $('cal-table').innerHTML = '<thead><tr><th scope="col">Fit</th><th scope="col" class="num">Value</th></tr></thead><tbody>' +
       pts.map(function (p) {

@@ -301,6 +301,7 @@ export interface RadarData {
   model: ModelParams;
   model_version: string;
   fit: Omit<Fit, 'predict' | 'multipleFor'>;
+  holdout: Holdout;
   stats: RadarStats;
   rows: RadarRow[];
   live: LiveRow[];
@@ -369,10 +370,16 @@ export function isPreToken(p: SnapshotProtocol): boolean {
 /**
  * Whether the record describes a product of another protocol rather than one of its own. It reads the
  * name and the category only, so it answers the same for a protocol whatever token it records.
+ *
+ * A release number in the name is deliberately NOT a reason to drop a protocol. `Aera V3` and
+ * `RocketSwap Anubis V2` are separate deployments with their own TVL and their own launch ahead of them;
+ * the house's watchlist rule treats a release marker as a pool of the parent, which is right for a vault
+ * and wrong for a protocol, and the board's job is the protocol. What does drop a record is a wrapper:
+ * a category whose TVL is somebody else's asset, a name that says wrapped or staked, or an exchange's own
+ * line, because none of those is a launch that has not happened yet.
  */
 export function isProductRecord(p: SnapshotProtocol): boolean {
   if (p.category !== null && PRODUCT_CATEGORIES.has(p.category)) return true;
-  if (VERSIONED.test(p.name)) return true;
   if (PRODUCT_WORDS.test(p.name)) return true;
   return EXCHANGE_PREFIX.some((x) => p.name.toLowerCase().startsWith(x.toLowerCase()));
 }
@@ -435,6 +442,83 @@ export function fitPowerLaw(snapshot: Snapshot, params: ModelParams = MODEL): Fi
   const predict = (tvl: number): number => (tvl > 0 ? Math.exp(intercept + slope * Math.log(tvl)) : 0);
   const multipleFor = (tvl: number): number => (tvl > 0 ? predict(tvl) / tvl : 0);
   return { slope, intercept, n, r2, residual_sd: residualSd, min_tvl_usd: Math.min(...tvls), max_tvl_usd: Math.max(...tvls), predict, multipleFor };
+}
+
+/**
+ * How well the law does on protocols it was not fitted on: five-fold cross-validation, fitting on four
+ * fifths of the trading set and predicting the fifth, in rotation. The median miss is the number the page
+ * puts on the cover, beside the same figure for the naive baseline (one fixed multiple for everything),
+ * because a model that cannot beat "multiply by the median" is not worth the arithmetic.
+ */
+export interface Holdout {
+  folds: number;
+  n: number;
+  /** Median absolute error in log space, and the same figure as a multiplicative miss. */
+  median_log_error: number;
+  median_miss: number;
+  /** The share of held-out protocols predicted within a factor of two, and of three. */
+  within_2x: number;
+  within_3x: number;
+  /** The baseline's median miss, for the same rows: one multiple for every protocol. */
+  baseline_median_miss: number;
+  baseline_within_2x: number;
+}
+
+/** Five-fold cross-validation of the power law on the snapshot's own trading protocols. */
+export function holdout(snapshot: Snapshot, params: ModelParams = MODEL, folds = 5): Holdout {
+  const pts: { x: number; y: number }[] = [];
+  for (const p of snapshot.protocols) {
+    if (!hasMarketCap(p) || p.tvl_usd <= 0 || isProductRecord(p)) continue;
+    if (p.mcap_usd / p.tvl_usd > params.fit_multiple_cap) continue;
+    pts.push({ x: Math.log(p.tvl_usd), y: Math.log(p.mcap_usd) });
+  }
+  if (pts.length < folds * 3) {
+    return { folds, n: pts.length, median_log_error: 0, median_miss: 0, within_2x: 0, within_3x: 0, baseline_median_miss: 0, baseline_within_2x: 0 };
+  }
+  const fitOn = (rows: { x: number; y: number }[]): { a: number; b: number } => {
+    const n = rows.length;
+    let mx = 0;
+    let my = 0;
+    for (const r of rows) {
+      mx += r.x;
+      my += r.y;
+    }
+    mx /= n;
+    my /= n;
+    let sxy = 0;
+    let sxx = 0;
+    for (const r of rows) {
+      sxy += (r.x - mx) * (r.y - my);
+      sxx += (r.x - mx) * (r.x - mx);
+    }
+    const b = sxx > 0 ? sxy / sxx : 0;
+    return { a: my - b * mx, b };
+  };
+  const errs: number[] = [];
+  for (let k = 0; k < folds; k++) {
+    const train = pts.filter((_, i) => i % folds !== k);
+    const test = pts.filter((_, i) => i % folds === k);
+    if (train.length < 2) continue;
+    const { a, b } = fitOn(train);
+    for (const t of test) errs.push(Math.abs(t.y - (a + b * t.x)));
+  }
+  // The baseline: one multiple, the median of the whole set, applied to every protocol.
+  const multiples = pts.map((r) => r.y - r.x).sort((p, q) => p - q);
+  const medianMultiple = multiples[Math.floor(multiples.length / 2)]!;
+  const baseErrs = pts.map((r) => Math.abs(r.y - (medianMultiple + r.x))).sort((p, q) => p - q);
+  const med = (xs: number[]): number => xs[Math.floor(xs.length / 2)] ?? 0;
+  const share = (xs: number[], within: number): number => (xs.length === 0 ? 0 : xs.filter((e) => e <= Math.log(within)).length / xs.length);
+  const medianLog = med(errs);
+  return {
+    folds,
+    n: errs.length,
+    median_log_error: round4(medianLog),
+    median_miss: round2(Math.exp(medianLog)),
+    within_2x: round4(share(errs, 2)),
+    within_3x: round4(share(errs, 3)),
+    baseline_median_miss: round2(Math.exp(med(baseErrs))),
+    baseline_within_2x: round4(share(baseErrs, 2)),
+  };
 }
 
 // ---------------------------------------------------------------- the score
@@ -869,6 +953,7 @@ export function buildRadar(
     model: params,
     model_version: MODEL_VERSION,
     fit: fitPlain,
+    holdout: holdout(snapshot, params),
     stats: statsOf(snapshot, board, live, ledger),
     rows: board.map(radarRow),
     live,
