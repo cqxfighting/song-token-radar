@@ -1,9 +1,15 @@
 # Token Radar
 
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/cqxfighting/song-token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/cqxfighting/song-token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
 A dashboard that answers one question about a DefiLlama snapshot: **of the protocols that record no token
 yet, which one is worth the most, and what would a reader do about it today?**
 
-Built for make.fun's `token-radar-01` bounty. Node 22+, standard library only, no network at any point.
+Built for [make.fun's "Build the best token launch radar" bounty](https://make.fun/bounty/token-radar-01).
+Node 22+, standard library only, no network at any point. Ranked against the other entries on the
+[bounty's leaderboard](https://make.fun/bounty/token-radar-01/leaderboard).
 
 ```
 node main.ts --input ../input/snapshot.json     # MAKEFUN_OUTPUT_DIR=out for a local run
