@@ -6,7 +6,7 @@ if (!D) {
 document.body.insertAdjacentHTML('afterbegin', '<p style="padding:24px;color:#f4736b">No dataset: data.js did not load.</p>');
 return;
 }
-var ROWS = D.rows, LIVE = D.live, LEDGER = D.ledger, MODEL = D.model, FIT = D.fit, HO = D.holdout, OD = D.odds;
+var ROWS = D.rows, LIVE = D.live, LEDGER = D.ledger, MODEL = D.model, FIT = D.fit, HO = D.holdout;;
 var state = {
 view: 'board', window: 'all', category: 'all', chain: 'all', size: 'all', ev: 'all',
 watchOnly: false, q: '', sort: 'rank', dir: 1, open: null, ledgerStatus: 'all'
@@ -431,7 +431,7 @@ function renderModel() {
 $('cal-note').innerHTML = 'Ordinary least squares on the trading protocols in this same file. A wrapper, a bridge or an exchange ' +
 'line is left out, because its TVL is somebody else\'s supply; a pair past ' + MODEL.fit_multiple_cap + 'x is dropped as dust ' +
 'TVL. That leaves <b>' + FIT.n + '</b> pairs over TVL from ' + money(FIT.min_tvl_usd) + ' to ' + money(FIT.max_tvl_usd) +
-'. The five-fold hold-out above is the honest test: fit on four fifths, predict the fifth, rotate. R\u00b2 of ' + FIT.r2.toFixed(3) +
+'. The five-fold hold-out below is the honest test: fit on four fifths, predict the fifth, rotate. R\u00b2 of ' + FIT.r2.toFixed(3) +
 ' says TVL explains little of a market cap on its own; the hold-out says the little it does explain still beats a single median multiple.';
 var pts = [
 ['slope', FIT.slope.toFixed(4)], ['intercept', FIT.intercept.toFixed(4)],
@@ -447,15 +447,10 @@ return '<tr><td>' + esc(p[0]) + '</td><td class="num mono">' + esc(p[1]) + '</td
 }).join('') +
 '<tr class="hit"><td>multiple at ' + money(5e7) + ' TVL</td><td class="num mono">' + mult(fitPredict(5e7) / 5e7) + '</td></tr>' +
 '<tr class="hit"><td>multiple at ' + money(1e9) + ' TVL</td><td class="num mono">' + mult(fitPredict(1e9) / 1e9) + '</td></tr>' +
-'<tr><td>odds model Brier, held out</td><td class="num mono">' + OD.brier.toFixed(4) + '</td></tr>' +
-'<tr><td>the base rate alone</td><td class="num mono">' + OD.brier_baseline.toFixed(4) + '</td></tr>' +
-'<tr><td>odds model AUC, held out</td><td class="num mono">' + OD.auc.toFixed(3) + '</td></tr>' +
-'</tbody>' +
-'<tfoot><tr><td colspan="2" class="cal-warn">A logistic model of "this record carries a token" on ln TVL, ln age and ln chains, ' +
-'fitted on all ' + OD.n + ' protocols (' + OD.positives + ' positive, base rate ' + (OD.base_rate * 100).toFixed(1) + '%), scores ' +
-OD.brier.toFixed(4) + ' against ' + OD.brier_baseline.toFixed(4) + ' for quoting the base rate alone. It does not beat the base rate, ' +
-'so <b>the board does not multiply its value by it</b>. What this file measures about a protocol does not say whether a token exists: ' +
-'the board prices the token that may come, and says so.</td></tr></tfoot>';
+'<tr><td>hold-out median miss</td><td class="num mono">' + HO.median_miss.toFixed(2) + '&times;</td></tr>' +
+'<tr><td>the same for one fixed multiple</td><td class="num mono">' + HO.baseline_median_miss.toFixed(2) + '&times;</td></tr>' +
+'<tr><td>hold-out within 2&times;</td><td class="num mono">' + Math.round(HO.within_2x * 100) + '%</td></tr>' +
+'</tbody>';
 $('formula').innerHTML =
 '<div><span>ln base</span><b>' + FIT.intercept.toFixed(4) + ' <i>+</i> ' + FIT.slope.toFixed(4) + ' <i>\u00d7</i> ln(tvl_usd)</b></div>' +
 '<div><span>base</span><b>exp(ln base)</b></div>' +
