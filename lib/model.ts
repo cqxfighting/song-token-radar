@@ -170,8 +170,6 @@ export interface BoardRow {
   on_watchlist: boolean;
   age_days: number | null;
   launch_window: LaunchWindow;
-  /** The base rate the odds model reads for a record with this profile: never a forecast, always a prior. */
-  token_odds: number;
   implied_value_usd: number;
   implied_multiple: number;
   model: {
@@ -236,7 +234,6 @@ export interface RadarRow {
   age_days: number | null;
   on_watchlist: boolean;
   launch_window: LaunchWindow;
-  token_odds: number;
   implied_value_usd: number;
   implied_multiple: number;
   fit_multiple: number;
@@ -305,7 +302,6 @@ export interface RadarData {
   model_version: string;
   fit: Omit<Fit, 'predict' | 'multipleFor'>;
   holdout: Holdout;
-  odds: OddsModel;
   stats: RadarStats;
   rows: RadarRow[];
   live: LiveRow[];
@@ -523,144 +519,6 @@ export function holdout(snapshot: Snapshot, params: ModelParams = MODEL, folds =
     baseline_median_miss: round2(Math.exp(med(baseErrs))),
     baseline_within_2x: round4(share(baseErrs, 2)),
   };
-}
-
-// ---------------------------------------------------------------- the odds of a token
-
-/**
- * The odds a protocol's record carries a token at all, fitted as a logistic model on every protocol in
- * the snapshot: the label is "this record has a market cap", and the features are the three the file
- * measures about a protocol's size and age. It is not a prediction that a launch will happen — one
- * snapshot cannot observe the future — but it is the honest base rate a reader should hold before reading
- * any claim about a protocol's token, and it is scored the way a probability should be: by its Brier
- * score on protocols the fit never saw, against the score of simply quoting the base rate.
- */
-export interface OddsModel {
-  /** intercept, ln(tvl), ln(age/365), ln(chains). */
-  coefficients: number[];
-  n: number;
-  positives: number;
-  /** Brier score over five-fold hold-out: mean squared error of the predicted probability. */
-  brier: number;
-  /** The same for a constant prediction of the base rate. A model that does not beat this one is noise. */
-  brier_baseline: number;
-  /** The share of held-out pairs the model ranks correctly, positive above negative. */
-  auc: number;
-  base_rate: number;
-}
-
-/** The features of one protocol for the odds model: the file's own columns, centred where it helps. */
-function oddsFeatures(p: SnapshotProtocol, asOf: string): number[] {
-  const age = ageDays(asOf, p.listed_at) ?? MODEL.unknown_age_days;
-  return [1, Math.log(Math.max(p.tvl_usd, 1)), Math.log(Math.max(age, 30) / 365), Math.log(Math.max(p.chains.length, 1))];
-}
-
-/** Newton-Raphson with a small ridge, which is all a four-feature logistic fit needs to converge. */
-function fitLogistic(rows: { x: number[]; y: number }[], lambda = 1): number[] {
-  const k = rows[0]!.x.length;
-  const beta = new Array<number>(k).fill(0);
-  for (let iter = 0; iter < 60; iter++) {
-    const grad = new Array<number>(k).fill(0);
-    const hess = Array.from({ length: k }, () => new Array<number>(k).fill(0));
-    for (const r of rows) {
-      let z = 0;
-      for (let i = 0; i < k; i++) z += beta[i]! * r.x[i]!;
-      const p = 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
-      const w = Math.max(p * (1 - p), 1e-6);
-      const d = r.y - p;
-      for (let i = 0; i < k; i++) {
-        grad[i]! += d * r.x[i]!;
-        for (let j = 0; j < k; j++) hess[i]![j]! += w * r.x[i]! * r.x[j]!;
-      }
-    }
-    // The ridge goes on the slopes only: the intercept is not shrunk.
-    for (let i = 1; i < k; i++) hess[i]![i]! += lambda;
-    const step = solveLinear(hess, grad);
-    if (step === null) break;
-    let moved = 0;
-    for (let i = 0; i < k; i++) {
-      beta[i]! += step[i]!;
-      moved += Math.abs(step[i]!);
-    }
-    if (moved < 1e-10) break;
-  }
-  return beta;
-}
-
-/** Solve A x = b by Gaussian elimination with partial pivoting; null when A is singular. */
-function solveLinear(a: number[][], b: number[]): number[] | null {
-  const n = b.length;
-  const m = a.map((row, i) => [...row, b[i]!]);
-  for (let i = 0; i < n; i++) {
-    let pivot = i;
-    for (let r = i + 1; r < n; r++) if (Math.abs(m[r]![i]!) > Math.abs(m[pivot]![i]!)) pivot = r;
-    if (Math.abs(m[pivot]![i]!) < 1e-12) return null;
-    [m[i], m[pivot]] = [m[pivot]!, m[i]!];
-    const d = m[i]![i]!;
-    for (let j = i; j <= n; j++) m[i]![j]! /= d;
-    for (let r = 0; r < n; r++) {
-      if (r === i) continue;
-      const f = m[r]![i]!;
-      if (f === 0) continue;
-      for (let j = i; j <= n; j++) m[r]![j]! -= f * m[i]![j]!;
-    }
-  }
-  return m.map((row) => row[n]!);
-}
-
-/** The probability the odds model reads for a feature vector. */
-function oddsOf(beta: number[], x: number[]): number {
-  let z = 0;
-  for (let i = 0; i < beta.length; i++) z += beta[i]! * x[i]!;
-  return 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
-}
-
-/** The odds model, fitted on every protocol in the file and scored by five-fold hold-out. */
-export function fitOdds(snapshot: Snapshot, folds = 5): OddsModel {
-  const rows = snapshot.protocols.map((p) => ({ x: oddsFeatures(p, snapshot.as_of), y: hasMarketCap(p) ? 1 : 0, slug: p.slug }));
-  const n = rows.length;
-  const positives = rows.reduce((t, r) => t + r.y, 0);
-  const baseRate = n === 0 ? 0 : positives / n;
-  if (n < folds * 4 || positives === 0 || positives === n) {
-    return { coefficients: [0, 0, 0, 0], n, positives, brier: 0, brier_baseline: 0, auc: 0, base_rate: baseRate };
-  }
-  let brier = 0;
-  let brierBase = 0;
-  const scored: { p: number; y: number }[] = [];
-  for (let k = 0; k < folds; k++) {
-    const train = rows.filter((_, i) => i % folds !== k);
-    const test = rows.filter((_, i) => i % folds === k);
-    if (train.length < 8 || test.length === 0) continue;
-    const beta = fitLogistic(train);
-    for (const t of test) {
-      const p = oddsOf(beta, t.x);
-      scored.push({ p, y: t.y });
-      brier += (p - t.y) * (p - t.y);
-      brierBase += (baseRate - t.y) * (baseRate - t.y);
-    }
-  }
-  // The area under the ROC curve, by counting correctly ordered pairs: a probability is only useful if it
-  // ranks as well as it scores.
-  const pos = scored.filter((s) => s.y === 1).map((s) => s.p);
-  const neg = scored.filter((s) => s.y === 0).map((s) => s.p);
-  let good = 0;
-  let pairs = 0;
-  for (const a of pos) for (const b of neg) { pairs++; if (a > b) good++; else if (a === b) good += 0.5; }
-  const m = scored.length;
-  return {
-    coefficients: fitLogistic(rows).map((v) => round4(v)),
-    n,
-    positives,
-    brier: m === 0 ? 0 : round4(brier / m),
-    brier_baseline: m === 0 ? 0 : round4(brierBase / m),
-    auc: pairs === 0 ? 0 : round4(good / pairs),
-    base_rate: round4(baseRate),
-  };
-}
-
-/** One protocol's odds of carrying a token, under the fitted model. */
-export function tokenOdds(p: SnapshotProtocol, asOf: string, odds: OddsModel): number {
-  return round4(oddsOf(odds.coefficients, oddsFeatures(p, asOf)));
 }
 
 // ---------------------------------------------------------------- the score
@@ -913,7 +771,7 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * No floor and no cap, so the watchlist is covered as a consequence of covering everything, not by a
  * special case. A watchlist slug the snapshot does not carry is refused rather than skipped.
  */
-export function buildBoard(snapshot: Snapshot, params: ModelParams = MODEL, fit: Fit = fitPowerLaw(snapshot, params), odds: OddsModel = fitOdds(snapshot)): BoardRow[] {
+export function buildBoard(snapshot: Snapshot, params: ModelParams = MODEL, fit: Fit = fitPowerLaw(snapshot, params)): BoardRow[] {
   const index = bySlug(snapshot.protocols);
   const onList = new Set(snapshot.watchlist);
   const chosen = new Map<string, SnapshotProtocol>();
@@ -947,7 +805,6 @@ export function buildBoard(snapshot: Snapshot, params: ModelParams = MODEL, fit:
       on_watchlist: onList.has(p.slug),
       age_days: s.age,
       launch_window: launchWindow(s.age),
-      token_odds: tokenOdds(p, snapshot.as_of, odds),
       implied_value_usd: s.implied,
       implied_multiple: round4(s.multiple),
       model: {
@@ -1065,7 +922,6 @@ export function radarRow(row: BoardRow): RadarRow {
     age_days: row.age_days,
     on_watchlist: row.on_watchlist,
     launch_window: row.launch_window,
-    token_odds: row.token_odds,
     implied_value_usd: row.implied_value_usd,
     implied_multiple: row.implied_multiple,
     fit_multiple: row.model.fit_multiple,
@@ -1086,8 +942,7 @@ export function buildRadar(
   params: ModelParams = MODEL,
 ): { board: BoardRow[]; radar: RadarData; fit: Fit } {
   const fit = fitPowerLaw(snapshot, params);
-  const odds = fitOdds(snapshot);
-  const board = buildBoard(snapshot, params, fit, odds);
+  const board = buildBoard(snapshot, params, fit);
   const live = liveRows(snapshot);
   const ledger = ledgerRows(snapshot, board);
   const { predict: _p, multipleFor: _m, ...fitPlain } = fit;
@@ -1099,7 +954,6 @@ export function buildRadar(
     model_version: MODEL_VERSION,
     fit: fitPlain,
     holdout: holdout(snapshot, params),
-    odds,
     stats: statsOf(snapshot, board, live, ledger),
     rows: board.map(radarRow),
     live,
